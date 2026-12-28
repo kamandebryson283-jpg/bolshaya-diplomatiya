@@ -1,0 +1,4 @@
+id,role,type,description,size/ratio,style line ref,source
+og-diplomacy,Open Graph social card,image,World map with ten diplomatic markers,16:9,STYLE FORMULA v1,generate
+hero-diplomacy,Landing hero,image,Gold world-map conference table,16:9,STYLE FORMULA v1,generate
+map-texture,Section atmosphere,image,Subtle cartographic navy background,16:9,STYLE FORMULA v1,generate
