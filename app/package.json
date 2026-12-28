@@ -1,0 +1,23 @@
+{
+  "name": "higgsfield-game",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun run check:logic && tsc --noEmit && bun run scripts/build.mjs",
+    "dev": "wrangler dev",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "check:logic": "bun run scripts/check-logic.mjs",
+    "check": "bun run check:logic && bun run typecheck && bun run test",
+    "dev:staging": "bun run build && wrangler dev --config wrangler.cloudflare.jsonc",
+    "deploy:staging": "bun run build && wrangler deploy --config wrangler.cloudflare.jsonc",
+    "deploy:production": "bun run build && wrangler deploy --config wrangler.production.jsonc"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "0.20.1",
+    "@cloudflare/workers-types": "5.20260804.1",
+    "typescript": "7.0.2",
+    "vitest": "4.1.10",
+    "wrangler": "4.118.0"
+  }
+}
