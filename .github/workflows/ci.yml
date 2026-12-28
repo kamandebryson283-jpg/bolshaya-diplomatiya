@@ -2,8 +2,10 @@ name: Game CI
 
 on:
   pull_request:
+    branches: [main, staging]
   push:
-    branches: [main, cloudflare-ready]
+    branches: [main, staging]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,18 +20,38 @@ concurrency:
 
 jobs:
   verify:
+    name: Logic, types, multiplayer tests and build
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+
       - name: Install Bun
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.5.0
+
       - name: Install locked dependencies
         run: bun install --frozen-lockfile
-      - name: Typecheck, logic contract, and build
-        run: bun run build
+
+      - name: Check deterministic game logic
+        run: bun run check:logic
+
+      - name: Typecheck
+        run: bun run typecheck
+
       - name: Run Cloudflare runtime tests
         run: bun run test
+
+      - name: Build Worker and static client
+        run: bun run build
+
+      - name: Upload staging build artifact
+        if: github.ref == 'refs/heads/staging' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: bolshaya-diplomatiya-staging-build
+          path: app/dist/
+          if-no-files-found: error
+          retention-days: 7
