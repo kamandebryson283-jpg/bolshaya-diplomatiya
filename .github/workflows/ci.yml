@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   verify:
-    name: Logic, types, multiplayer tests and build
+    name: Logic, types, build and multiplayer tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -41,11 +41,11 @@ jobs:
       - name: Typecheck
         run: bun run typecheck
 
-      - name: Run Cloudflare runtime tests
-        run: bun run test
-
       - name: Build Worker and static client
         run: bun run build
+
+      - name: Run Cloudflare runtime tests
+        run: bun run test
 
       - name: Upload staging build artifact
         if: github.ref == 'refs/heads/staging' && github.event_name != 'pull_request'
