@@ -2,7 +2,7 @@ name: Deploy staging to Cloudflare
 
 on:
   push:
-    branches: [cloudflare-ready]
+    branches: [staging]
   workflow_dispatch:
 
 permissions:
@@ -18,23 +18,47 @@ concurrency:
 
 jobs:
   deploy:
+    name: Build, test and deploy isolated staging Worker
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     environment: staging
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+
+      - name: Restore and verify complete static game assets
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/bolshaya-diplomatiya-source.zip"
+          curl --fail --location --retry 3 --retry-delay 2 \
+            "https://d2ol7oe51mr4n9.cloudfront.net/user_3JciHl5fo5g1NA5c2rAf7vWfHxU/1ba93cc9-a8ac-49ea-a083-9b5d6fc56794.zip" \
+            -o "$archive"
+          echo "c8ad1d7d1f1b5994a3c4b3c28452c9b57252323a65da299cae86d8a2f7cab210  $archive" | sha256sum --check
+          unzip -p "$archive" bolshaya-diplomatiya-source.tar.gz | tar -xz -C .. -- app/public/assets app/public/flags
+          test -s public/assets/world-map-14x7.jpg
+          test -s public/flags/ke.svg
+
       - name: Install Bun
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.5.0
+
       - name: Install locked dependencies
         run: bun install --frozen-lockfile
-      - name: Build and verify
+
+      - name: Check deterministic game logic
+        run: bun run check:logic
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Build Worker and static client
         run: bun run build
+
       - name: Run Cloudflare runtime tests
         run: bun run test
-      - name: Deploy staging Worker
+
+      - name: Deploy isolated staging Worker
         uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
