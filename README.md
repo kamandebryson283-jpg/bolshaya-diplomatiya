@@ -38,11 +38,16 @@ bun run dev
 
 ```bash
 cd app
-bun run check
+bun run check:logic
+bun run typecheck
+bun run test
+bun run build
 ```
+
+GitHub Actions запускает эти проверки автоматически при push и pull request в `main` и `staging`. Для `staging` дополнительно сохраняется build artifact на 7 дней.
 
 ## Развёртывание
 
-Команды сборки и Cloudflare deployment описаны в `app/package.json` и `app/CLOUDFLARE_DEPLOY.md`.
+Staging-проверки выполняются через GitHub Actions и отдельную тестовую площадку. Сборка CI сохраняется как artifact ветки `staging`; production deployment выполняется отдельно через Cloudflare/Higgsfield. Команды сборки и Cloudflare deployment описаны в `app/package.json` и `app/CLOUDFLARE_DEPLOY.md`.
 
 Перед production-развёртыванием проверьте настройки Cloudflare, secrets и переменные окружения. Не добавляйте реальные ключи и токены в репозиторий.
