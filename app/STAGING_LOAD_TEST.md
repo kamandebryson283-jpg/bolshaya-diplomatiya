@@ -5,7 +5,7 @@ This is a controlled capacity check for the Cloudflare Workers Free + SQLite Dur
 ## Preconditions
 
 1. Deploy the isolated Worker from the `staging` branch and obtain its exact `workers.dev` URL.
-2. Confirm the hostname contains `staging` and ends in `.workers.dev`. The harness rejects other hosts.
+2. Confirm the hostname starts with `bolshaya-diplomatiya-staging.` and ends in `.workers.dev`. The harness rejects other Worker names, production hosts and custom domains.
 3. Check Cloudflare Workers/Durable Objects usage for the current UTC day before each run. Stop if any relevant daily quota is at 70–80% or higher.
 4. Run only one load test at a time. Use a fresh room name for every size; the harness generates one.
 5. Use Bun 1.5.0 or a compatible version. No extra package is required.
