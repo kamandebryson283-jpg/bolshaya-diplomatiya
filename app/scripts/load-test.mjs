@@ -24,9 +24,10 @@ try {
   process.exit(2);
 }
 
-if (target.protocol !== "https:" || !target.hostname.endsWith(".workers.dev") ||
-    !target.hostname.includes("staging")) {
-  console.error("Safety stop: BASE_URL must be the isolated staging *.workers.dev host.");
+if (target.protocol !== "https:" ||
+    !target.hostname.startsWith("bolshaya-diplomatiya-staging.") ||
+    !target.hostname.endsWith(".workers.dev")) {
+  console.error("Safety stop: BASE_URL must be the bolshaya-diplomatiya-staging workers.dev host.");
   process.exit(2);
 }
 
