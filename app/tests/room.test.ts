@@ -339,6 +339,20 @@ describe("action idempotency", () => {
     x.ws.close(); o.ws.close();
   });
 
+  it("acknowledges a committed action and a deduplicated retry", async () => {
+    const { x, o } = await seated(uniq("idempotency-ack"));
+    const action = { type: "team_message", message: "Подтверждение команды" };
+    x.send({ type: "action", action, actionId: "action-ack-001" });
+    const ack1 = await x.next((f) => f?.type === "action_ack" && f.actionId === "action-ack-001", "first action acknowledgement");
+    expect(ack1.type).toBe("action_ack");
+    x.send({ type: "action", action, actionId: "action-ack-001" });
+    const ack2 = await x.next((f) => f?.type === "action_ack" && f.actionId === "action-ack-001", "retry acknowledgement");
+    expect(ack2.type).toBe("action_ack");
+    const latest = [...o.frames as any[]].reverse().find((f) => f?.type === "state");
+    expect(latest.view.teamMessages.ZA.filter((m: any) => m.message === action.message)).toHaveLength(1);
+    x.ws.close(); o.ws.close();
+  });
+
   it("rejects reuse of an actionId with a different payload", async () => {
     const { x, o } = await seated(uniq("idempotency-conflict"));
     x.send({ type: "action", action: { type: "team_message", message: "Первый приказ" }, actionId: "action-conflict-001" });
