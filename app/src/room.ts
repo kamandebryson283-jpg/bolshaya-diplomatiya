@@ -314,7 +314,7 @@ export class Room extends DurableObject<Env> {
     // playerId reclaims that seat (a reconnect after a dropped socket).
     if (msg.type === "join") {
       if (game.state && !(game.state as Record<string, unknown>).inviteExpiresAt) (game.state as Record<string, unknown>).inviteExpiresAt = Date.now() + 24 * 60 * 60 * 1000;
-      if (game.state && Date.now() > Number((game.state as Record<string, unknown>).inviteExpiresAt ?? 0)) return this.error(connId, "Срок действия игрового кода истёк. Создайте новую комнату.", actionId);
+      if (game.state && Date.now() > Number((game.state as Record<string, unknown>).inviteExpiresAt ?? 0)) return this.error(connId, "Срок действия игрового кода истёк. Создайте новую комнату.");
       if (game.state && (game.state as Record<string, unknown>).phase === "summit" && !(game.state as Record<string, unknown>).summitEndsAt) {
         (game.state as Record<string, unknown>).summitEndsAt = Date.now() + 10 * 60 * 1000;
         await this.ctx.storage.setAlarm(Date.now() + 10 * 60 * 1000);
@@ -380,7 +380,7 @@ export class Room extends DurableObject<Env> {
         await this.save(game, conns);
         return [...this.broadcast(game, conns), ...this.acknowledge(connId, actionId)];
       }
-      if (game.state && Date.now() > Number((game.state as Record<string, unknown>).inviteExpiresAt ?? 0)) return this.error(connId, "Срок действия игрового кода истёк. Создайте новую комнату.");
+      if (game.state && Date.now() > Number((game.state as Record<string, unknown>).inviteExpiresAt ?? 0)) return this.error(connId, "Срок действия игрового кода истёк. Создайте новую комнату.", actionId);
       if (game.status !== "playing") return this.error(connId, "game is not in progress", actionId);
       if (!game.seats.includes(playerId)) return this.error(connId, "spectators cannot act", actionId);
       // logic.js is the authority on whether an action is legal, and it is
