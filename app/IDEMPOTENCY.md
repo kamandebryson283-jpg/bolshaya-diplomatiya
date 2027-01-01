@@ -26,3 +26,10 @@ Receipts expire after 24 hours and the room retains at most 2,048 receipts, evic
 ## Verification
 
 The room test suite covers duplicate delivery, conflicting payload reuse, and replay after reconnect. These are local Cloudflare Workers runtime tests; they do not establish staging deployment or 100-client load performance.
+
+
+## Acknowledgement and reconnect retry
+
+The server emits `{ "type": "action_ack", "actionId": "..." }` only after a valid action has been persisted, including when a duplicate retry is recognized. Rejections for action frames echo the `actionId` in the error response so the browser can stop retrying a permanently rejected intent.
+
+The browser keeps unacknowledged frames in memory, retries the exact same serialized frame (same `actionId` and payload) every three seconds, and stops after five attempts on the current connection. Pending frames remain queued and are replayed after the next successful WebSocket join. Acknowledgements remove them from the queue. A page reload clears this in-memory queue; durable browser-side outbox storage is not part of this change.
