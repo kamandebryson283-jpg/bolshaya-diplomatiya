@@ -199,7 +199,7 @@ export class Room extends DurableObject<Env> {
     for (const [key, receipt] of Object.entries(receipts)) {
       if (!receipt || now - receipt.createdAt > ACTION_RECEIPT_TTL_MS) delete receipts[key];
     }
-    const key = `${playerId}: ${actionId}`.replace(": ", ":");
+    const key = JSON.stringify([playerId, actionId]);
     receipts[key] = { fingerprint: JSON.stringify(action), createdAt: now };
     const oldestFirst = Object.entries(receipts).sort((a, b) => a[1].createdAt - b[1].createdAt);
     while (oldestFirst.length > MAX_ACTION_RECEIPTS) {
@@ -334,7 +334,7 @@ export class Room extends DurableObject<Env> {
     if (msg.type === "action") {
       const actionId = msg.actionId;
       if (actionId) {
-        const key = `${playerId}:${actionId}`;
+        const key = JSON.stringify([playerId, actionId]);
         const receipt = game.actionReceipts?.[key];
         if (receipt && Date.now() - receipt.createdAt <= ACTION_RECEIPT_TTL_MS) {
           if (receipt.fingerprint !== JSON.stringify(msg.action)) {
