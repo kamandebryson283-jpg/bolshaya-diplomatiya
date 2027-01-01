@@ -32,7 +32,7 @@ const MAX_ACTION_BYTES = 4 * 1024;
 
 export type ClientMessage =
   | { type: "join"; playerId: string }
-  | { type: "action"; action: unknown }
+  | { type: "action"; action: unknown; actionId?: string }
   | { type: "reset" };
 
 export type ParseResult =
@@ -87,7 +87,21 @@ export function parseClientMessage(raw: string | ArrayBuffer): ParseResult {
         return { ok: false, error: "action is not serializable" };
       }
       if (size > MAX_ACTION_BYTES) return { ok: false, error: "action too large" };
-      return { ok: true, msg: { type: "action", action: parsed.action } };
+      const actionId = parsed.actionId;
+      if (actionId !== undefined && (
+        typeof actionId !== "string" ||
+        actionId.length < 1 ||
+        actionId.length > 128 ||
+        actionId.trim() !== actionId
+      )) return { ok: false, error: "invalid actionId" };
+      return {
+        ok: true,
+        msg: {
+          type: "action",
+          action: parsed.action,
+          ...(typeof actionId === "string" ? { actionId } : {}),
+        },
+      };
     }
     case "reset":
       return { ok: true, msg: { type: "reset" } };

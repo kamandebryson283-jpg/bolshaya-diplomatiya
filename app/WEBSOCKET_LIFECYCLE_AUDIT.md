@@ -24,7 +24,9 @@ The current unit/integration suite does not directly force a real Cloudflare hib
 ### Idempotency boundary
 
 - State-changing operations are serialized with `blockConcurrencyWhile`, preventing concurrent stale-snapshot writes within one room.
-- The wire protocol has no client-generated action id or persisted deduplication ledger. Therefore, a client retry after an ambiguous disconnect can submit the same otherwise-valid action again. Domain validation may reject some duplicates, but the transport layer does not guarantee exactly-once application.
+- The wire protocol accepts an optional client-generated `actionId`. For messages carrying one, the room persists a player-scoped fingerprint receipt alongside game state, emits an explicit `action_ack` after commit, and returns an acknowledgement without reapplying an identical retry. Reusing the same id with a different payload is rejected; action-level errors echo the id so clients can clear permanently rejected intents.
+- The browser keeps unacknowledged frames in an in-memory outbox, retries the identical serialized frame every three seconds (up to five attempts per connection), and replays pending frames after a WebSocket reconnect. A full page reload clears this queue.
+- Receipts are bounded to 2,048 per room and retained for up to 24 hours. This is a bounded at-most-once window, not an unlimited exactly-once guarantee. Legacy clients that omit `actionId` remain compatible but do not receive deduplication protection.
 - Do not claim exactly-once action semantics until a bounded, persisted idempotency design and tests are implemented.
 
 ## Added regression test
@@ -35,6 +37,6 @@ The current unit/integration suite does not directly force a real Cloudflare hib
 
 1. Run Game CI on the updated staging commit and record the exact result.
 2. Once the Cloudflare account-id configuration is corrected and staging is deployed, test real hibernation/revival and reconnect against staging.
-3. Design action idempotency only after deciding the client retry contract, retention window, and maximum deduplication storage per room.
+3. Consider a durable browser-side outbox if pending actions must survive a full page reload; the current in-memory outbox survives WebSocket reconnects within the same page only.
 
 No production deployment or paid service is required for this audit.

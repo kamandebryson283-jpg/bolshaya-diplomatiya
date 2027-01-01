@@ -39,7 +39,14 @@ import * as logic from "./logic.js";
 import { parseClientMessage } from "./protocol";
 
 /** Server-authoritative room state. Persisted; `view` is derived per player. */
+interface ActionReceipt {
+  fingerprint: string;
+  createdAt: number;
+}
+
 interface Game {
+  /** Bounded, persisted action receipts keyed by playerId + actionId. */
+  actionReceipts?: Record<string, ActionReceipt>;
   /** waiting = not enough players yet · playing · over */
   status: "waiting" | "playing" | "over";
   /** playerIds in join order; the first `maxPlayers` get seats, the rest spectate. */
@@ -136,6 +143,8 @@ const autonomousPhaseReady = (state: unknown): boolean => {
  */
 const PING = "__ping";
 const PONG = "__pong";
+const ACTION_RECEIPT_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_ACTION_RECEIPTS = 2048;
 
 export class Room extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
@@ -179,8 +188,34 @@ export class Room extends DurableObject<Env> {
     }));
   }
 
-  private error(connId: string, error: string): Out[] {
-    return [{ to: connId, data: { type: "error", error } }];
+  private error(connId: string, error: string, actionId?: string): Out[] {
+    return [{
+      to: connId,
+      data: { type: "error", error, ...(actionId ? { actionId } : {}) },
+    }];
+  }
+
+  private acknowledge(connId: string, actionId?: string): Out[] {
+    return actionId
+      ? [{ to: connId, data: { type: "action_ack", actionId } }]
+      : [];
+  }
+
+  /** Persist a bounded deduplication receipt in the same room record as game state. */
+  private rememberAction(game: Game, playerId: string, actionId: string, action: unknown): void {
+    const now = Date.now();
+    const receipts = game.actionReceipts ?? {};
+    for (const [key, receipt] of Object.entries(receipts)) {
+      if (!receipt || now - receipt.createdAt > ACTION_RECEIPT_TTL_MS) delete receipts[key];
+    }
+    const key = JSON.stringify([playerId, actionId]);
+    receipts[key] = { fingerprint: JSON.stringify(action), createdAt: now };
+    const oldestFirst = Object.entries(receipts).sort((a, b) => a[1].createdAt - b[1].createdAt);
+    while (oldestFirst.length > MAX_ACTION_RECEIPTS) {
+      const oldest = oldestFirst.shift();
+      if (oldest) delete receipts[oldest[0]];
+    }
+    game.actionReceipts = receipts;
   }
 
   // ── connection lifecycle ───────────────────────────────────────────────
@@ -306,9 +341,22 @@ export class Room extends DurableObject<Env> {
     if (!playerId) return this.error(connId, "join first");
 
     if (msg.type === "action") {
+      const actionId = msg.actionId;
+      if (actionId) {
+        const key = JSON.stringify([playerId, actionId]);
+        const receipt = game.actionReceipts?.[key];
+        if (receipt && Date.now() - receipt.createdAt <= ACTION_RECEIPT_TTL_MS) {
+          if (receipt.fingerprint !== JSON.stringify(msg.action)) {
+            return this.error(connId, "actionId already used with a different payload", actionId);
+          }
+          // The first request already committed. Return current authoritative state
+          // without applying the action a second time.
+          return [...this.broadcast(game, conns), ...this.acknowledge(connId, actionId)];
+        }
+      }
       if ((msg.action as Record<string, unknown> | undefined)?.type === "lobby_start") {
-        if (game.status !== "waiting" || game.seats[0] !== playerId) return this.error(connId, "Начать игру может создатель комнаты из комнаты ожидания.");
-        if (!game.state || !Object.keys((game.state as Record<string, unknown>).participants as Record<string, unknown> || {}).length) return this.error(connId, "Сначала выберите страну и должность.");
+        if (game.status !== "waiting" || game.seats[0] !== playerId) return this.error(connId, "Начать игру может создатель комнаты из комнаты ожидания.", actionId);
+        if (!game.state || !Object.keys((game.state as Record<string, unknown>).participants as Record<string, unknown> || {}).length) return this.error(connId, "Сначала выберите страну и должность.", actionId);
         game.state = logic.applyAction(game.state, playerId, { type: "fill_bots" });
         game.state = logic.runAutonomousDelegations(game.state, "budget");
         delete (game.state as Record<string, unknown>).lobbyEndsAt;
@@ -316,27 +364,29 @@ export class Room extends DurableObject<Env> {
         game.status = "playing";
         const autoPilot = !hasHumanPhaseController(game.state);
         if (autoPilot) (game.state as Record<string, unknown>).autoPhaseAt = Date.now() + 20_000;
+        if (actionId) this.rememberAction(game, playerId, actionId, msg.action);
         await this.save(game, conns);
-        return { out: this.broadcast(game, conns), wakeIn: autoPilot ? 20_000 : null };
+        return { out: [...this.broadcast(game, conns), ...this.acknowledge(connId, actionId)], wakeIn: autoPilot ? 20_000 : null };
       }
       if (game.status === "waiting" && (msg.action as Record<string, unknown> | undefined)?.type === "claim_role") {
-        if (!game.seats.includes(playerId)) return this.error(connId, "spectators cannot claim a role");
+        if (!game.seats.includes(playerId)) return this.error(connId, "spectators cannot claim a role", actionId);
         if (!game.state) game.state = logic.setup(game.seats);
         const verdict = logic.validateAction(game.state, playerId, msg.action);
-        if (!verdict.ok) return this.error(connId, verdict.error ?? "invalid role selection");
+        if (!verdict.ok) return this.error(connId, verdict.error ?? "invalid role selection", actionId);
         game.state = logic.applyAction(game.state, playerId, msg.action);
         const lobbyState = game.state as Record<string, unknown>;
         delete lobbyState.lobbyEndsAt;
+        if (actionId) this.rememberAction(game, playerId, actionId, msg.action);
         await this.save(game, conns);
-        return this.broadcast(game, conns);
+        return [...this.broadcast(game, conns), ...this.acknowledge(connId, actionId)];
       }
-      if (game.state && Date.now() > Number((game.state as Record<string, unknown>).inviteExpiresAt ?? 0)) return this.error(connId, "Срок действия игрового кода истёк. Создайте новую комнату.");
-      if (game.status !== "playing") return this.error(connId, "game is not in progress");
-      if (!game.seats.includes(playerId)) return this.error(connId, "spectators cannot act");
+      if (game.state && Date.now() > Number((game.state as Record<string, unknown>).inviteExpiresAt ?? 0)) return this.error(connId, "Срок действия игрового кода истёк. Создайте новую комнату.", actionId);
+      if (game.status !== "playing") return this.error(connId, "game is not in progress", actionId);
+      if (!game.seats.includes(playerId)) return this.error(connId, "spectators cannot act", actionId);
       // logic.js is the authority on whether an action is legal, and it is
       // consulted BEFORE any state is written.
       const verdict = logic.validateAction(game.state, playerId, msg.action);
-      if (!verdict.ok) return this.error(connId, verdict.error ?? "invalid action");
+      if (!verdict.ok) return this.error(connId, verdict.error ?? "invalid action", actionId);
       const previousPhase = (game.state as Record<string, unknown>).phase;
       game.state = logic.applyAction(game.state, playerId, msg.action);
       let nextState = game.state as Record<string, unknown>;
@@ -367,10 +417,11 @@ export class Room extends DurableObject<Env> {
         game.status = "over";
         game.result = end;
       }
+      if (actionId) this.rememberAction(game, playerId, actionId, msg.action);
       await this.save(game, conns);
       return wakeIn === undefined
-        ? this.broadcast(game, conns)
-        : { out: this.broadcast(game, conns), wakeIn };
+        ? [...this.broadcast(game, conns), ...this.acknowledge(connId, actionId)]
+        : { out: [...this.broadcast(game, conns), ...this.acknowledge(connId, actionId)], wakeIn };
     }
 
     // msg.type === "reset" — only the room creator may restart a campaign.
