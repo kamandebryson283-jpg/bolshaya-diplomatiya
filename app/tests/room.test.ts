@@ -200,9 +200,12 @@ describe("isolation and persistence", () => {
 
     // The old socket is closed by the server during takeover. Its delayed
     // close callback must not remove the replacement connection.
+    await scheduler.wait(25);
+    replacement.frames.length = 0;
+    replacement.send({ type: "join", playerId: "alice" });
     const current = await replacement.next(
       (f) => f?.type === "state" && f.connected === 1,
-      "replacement connection to remain registered",
+      "replacement connection to remain registered after stale close",
     );
     expect(current.connected).toBe(1);
     expect(current.seats).toEqual(["alice"]);
