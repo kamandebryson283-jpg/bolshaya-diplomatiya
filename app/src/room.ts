@@ -39,7 +39,14 @@ import * as logic from "./logic.js";
 import { parseClientMessage } from "./protocol";
 
 /** Server-authoritative room state. Persisted; `view` is derived per player. */
+interface ActionReceipt {
+  fingerprint: string;
+  createdAt: number;
+}
+
 interface Game {
+  /** Bounded, persisted action receipts keyed by playerId + actionId. */
+  actionReceipts?: Record<string, ActionReceipt>;
   /** waiting = not enough players yet · playing · over */
   status: "waiting" | "playing" | "over";
   /** playerIds in join order; the first `maxPlayers` get seats, the rest spectate. */
@@ -136,6 +143,8 @@ const autonomousPhaseReady = (state: unknown): boolean => {
  */
 const PING = "__ping";
 const PONG = "__pong";
+const ACTION_RECEIPT_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_ACTION_RECEIPTS = 2048;
 
 export class Room extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
@@ -181,6 +190,23 @@ export class Room extends DurableObject<Env> {
 
   private error(connId: string, error: string): Out[] {
     return [{ to: connId, data: { type: "error", error } }];
+  }
+
+  /** Persist a bounded deduplication receipt in the same room record as game state. */
+  private rememberAction(game: Game, playerId: string, actionId: string, action: unknown): void {
+    const now = Date.now();
+    const receipts = game.actionReceipts ?? {};
+    for (const [key, receipt] of Object.entries(receipts)) {
+      if (!receipt || now - receipt.createdAt > ACTION_RECEIPT_TTL_MS) delete receipts[key];
+    }
+    const key = `${playerId}: ${actionId}`.replace(": ", ":");
+    receipts[key] = { fingerprint: JSON.stringify(action), createdAt: now };
+    const oldestFirst = Object.entries(receipts).sort((a, b) => a[1].createdAt - b[1].createdAt);
+    while (oldestFirst.length > MAX_ACTION_RECEIPTS) {
+      const oldest = oldestFirst.shift();
+      if (oldest) delete receipts[oldest[0]];
+    }
+    game.actionReceipts = receipts;
   }
 
   // ── connection lifecycle ───────────────────────────────────────────────
@@ -306,6 +332,19 @@ export class Room extends DurableObject<Env> {
     if (!playerId) return this.error(connId, "join first");
 
     if (msg.type === "action") {
+      const actionId = msg.actionId;
+      if (actionId) {
+        const key = `${playerId}:${actionId}`;
+        const receipt = game.actionReceipts?.[key];
+        if (receipt && Date.now() - receipt.createdAt <= ACTION_RECEIPT_TTL_MS) {
+          if (receipt.fingerprint !== JSON.stringify(msg.action)) {
+            return this.error(connId, "actionId already used with a different payload");
+          }
+          // The first request already committed. Return current authoritative state
+          // without applying the action a second time.
+          return this.broadcast(game, conns);
+        }
+      }
       if ((msg.action as Record<string, unknown> | undefined)?.type === "lobby_start") {
         if (game.status !== "waiting" || game.seats[0] !== playerId) return this.error(connId, "Начать игру может создатель комнаты из комнаты ожидания.");
         if (!game.state || !Object.keys((game.state as Record<string, unknown>).participants as Record<string, unknown> || {}).length) return this.error(connId, "Сначала выберите страну и должность.");
@@ -316,6 +355,7 @@ export class Room extends DurableObject<Env> {
         game.status = "playing";
         const autoPilot = !hasHumanPhaseController(game.state);
         if (autoPilot) (game.state as Record<string, unknown>).autoPhaseAt = Date.now() + 20_000;
+        if (actionId) this.rememberAction(game, playerId, actionId, msg.action);
         await this.save(game, conns);
         return { out: this.broadcast(game, conns), wakeIn: autoPilot ? 20_000 : null };
       }
@@ -327,6 +367,7 @@ export class Room extends DurableObject<Env> {
         game.state = logic.applyAction(game.state, playerId, msg.action);
         const lobbyState = game.state as Record<string, unknown>;
         delete lobbyState.lobbyEndsAt;
+        if (actionId) this.rememberAction(game, playerId, actionId, msg.action);
         await this.save(game, conns);
         return this.broadcast(game, conns);
       }
@@ -367,6 +408,7 @@ export class Room extends DurableObject<Env> {
         game.status = "over";
         game.result = end;
       }
+      if (actionId) this.rememberAction(game, playerId, actionId, msg.action);
       await this.save(game, conns);
       return wakeIn === undefined
         ? this.broadcast(game, conns)
