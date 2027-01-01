@@ -306,3 +306,60 @@ describe("untrusted input", () => {
     host.ws.close();peer.ws.close();guest.ws.close();
   });
 });
+
+
+describe("action idempotency", () => {
+  it("applies the same actionId and payload only once", async () => {
+    const { x, o } = await seated(uniq("idempotent"));
+    const action = { type: "team_message", message: "Один и тот же приказ" };
+    x.send({ type: "action", action, actionId: "action-duplicate-001" });
+    x.send({ type: "action", action, actionId: "action-duplicate-001" });
+    await o.next(
+      (f) => f?.type === "state" && f.view?.teamMessages?.ZA?.some((m: any) => m.message === action.message),
+      "first committed action",
+    );
+    await scheduler.wait(50);
+    const matches = (o.frames as any[]).flatMap((f) => f?.type === "state" ? (f.view?.teamMessages?.ZA ?? []) : [])
+      .filter((m: any) => m.message === action.message);
+    expect(matches).toHaveLength(1);
+    x.ws.close(); o.ws.close();
+  });
+
+  it("rejects reuse of an actionId with a different payload", async () => {
+    const { x, o } = await seated(uniq("idempotency-conflict"));
+    x.send({ type: "action", action: { type: "team_message", message: "Первый приказ" }, actionId: "action-conflict-001" });
+    await o.next((f) => f?.type === "state" && f.view?.teamMessages?.ZA?.some((m: any) => m.message === "Первый приказ"), "first action");
+    x.frames.length = 0;
+    x.send({ type: "action", action: { type: "team_message", message: "Другой приказ" }, actionId: "action-conflict-001" });
+    expect((await x.error()).error).toBe("actionId already used with a different payload");
+    expect(o.frames.some((f: any) => f?.type === "state" && f.view?.teamMessages?.ZA?.some((m: any) => m.message === "Другой приказ"))).toBe(false);
+    x.ws.close(); o.ws.close();
+  });
+
+  it("persists action receipts across reconnect for the same player", async () => {
+    const room = uniq("idempotency-reconnect");
+    const first = await open(room), peer = await open(room);
+    first.send({ type: "join", playerId: "alice" }); await first.state();
+    peer.send({ type: "join", playerId: "bob" }); await peer.state();
+    first.send({ type: "action", action: { type: "claim_role", country: "ZA", role: "Президент", name: "Alice" } });
+    await first.next((f) => f?.type === "state" && f.view?.participants?.alice, "Alice role");
+    peer.send({ type: "action", action: { type: "claim_role", country: "RU", role: "Президент", name: "Bob" } });
+    await peer.next((f) => f?.type === "state" && f.view?.participants?.bob, "Bob role");
+    first.send({ type: "action", action: { type: "lobby_start" } });
+    await first.next((f) => f?.type === "state" && f.status === "playing", "game starts");
+    const action = { type: "team_message", message: "Повтор после reconnect" };
+    first.send({ type: "action", action, actionId: "action-reconnect-001" });
+    await peer.next((f) => f?.type === "state" && f.view?.teamMessages?.ZA?.some((m: any) => m.message === action.message), "first commit");
+    first.ws.close();
+    const replacement = await open(room);
+    replacement.send({ type: "join", playerId: "alice" });
+    await replacement.state();
+    replacement.send({ type: "action", action, actionId: "action-reconnect-001" });
+    await replacement.next((f) => f?.type === "state" && f.view?.teamMessages?.ZA?.some((m: any) => m.message === action.message), "deduplicated replay");
+    await scheduler.wait(30);
+    const messages = (peer.frames as any[]).flatMap((f) => f?.type === "state" ? (f.view?.teamMessages?.ZA ?? []) : [])
+      .filter((m: any) => m.message === action.message);
+    expect(messages).toHaveLength(1);
+    replacement.ws.close(); peer.ws.close();
+  });
+});
