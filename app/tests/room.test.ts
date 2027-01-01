@@ -183,6 +183,33 @@ describe("isolation and persistence", () => {
     again.ws.close();other.ws.close();
   });
 
+  it("replaces an active socket on same-player reconnect without losing the new connection", async () => {
+    const room = uniq("takeover");
+    const oldSocket = await open(room);
+    oldSocket.send({ type: "join", playerId: "alice" });
+    const initial = await oldSocket.state();
+    expect(initial.connected).toBe(1);
+
+    const replacement = await open(room);
+    replacement.send({ type: "join", playerId: "alice" });
+    const reclaimed = await replacement.next(
+      (f) => f?.type === "state" && f.connected === 1 && f.you === "alice",
+      "replacement socket to reclaim the existing player identity",
+    );
+    expect(reclaimed.seats).toEqual(["alice"]);
+
+    // The old socket is closed by the server during takeover. Its delayed
+    // close callback must not remove the replacement connection.
+    const current = await replacement.next(
+      (f) => f?.type === "state" && f.connected === 1,
+      "replacement connection to remain registered",
+    );
+    expect(current.connected).toBe(1);
+    expect(current.seats).toEqual(["alice"]);
+
+    replacement.ws.close();
+  });
+
   it("drops a departed player from the connected count", async () => {
     const r_leave = uniq("leave");
     const a = await open(r_leave);
