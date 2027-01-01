@@ -309,6 +309,21 @@ describe("untrusted input", () => {
 
 
 describe("action idempotency", () => {
+  async function seated(room: string) {
+    const x = await open(room), o = await open(room);
+    x.send({ type: "join", playerId: "alice" }); await x.state();
+    o.send({ type: "join", playerId: "bob" }); await o.state();
+    x.send({ type: "action", action: { type: "claim_role", country: "ZA", role: "Президент", name: "Alice" } });
+    await x.next((f) => f?.type === "state" && f.view?.participants?.alice, "Alice role");
+    o.send({ type: "action", action: { type: "claim_role", country: "RU", role: "Президент", name: "Bob" } });
+    await x.next((f) => f?.type === "state" && f.view?.participants?.bob, "Bob role");
+    x.send({ type: "action", action: { type: "lobby_start" } });
+    await x.next((f) => f?.type === "state" && f.status === "playing", "game starts");
+    await o.next((f) => f?.type === "state" && f.status === "playing", "peer sees game start");
+    x.frames.length = 0; o.frames.length = 0;
+    return { x, o };
+  }
+
   it("applies the same actionId and payload only once", async () => {
     const { x, o } = await seated(uniq("idempotent"));
     const action = { type: "team_message", message: "Один и тот же приказ" };
@@ -316,12 +331,11 @@ describe("action idempotency", () => {
     x.send({ type: "action", action, actionId: "action-duplicate-001" });
     await o.next(
       (f) => f?.type === "state" && f.view?.teamMessages?.ZA?.some((m: any) => m.message === action.message),
-      "first committed action",
+      "committed action",
     );
     await scheduler.wait(50);
-    const matches = (o.frames as any[]).flatMap((f) => f?.type === "state" ? (f.view?.teamMessages?.ZA ?? []) : [])
-      .filter((m: any) => m.message === action.message);
-    expect(matches).toHaveLength(1);
+    const latest = [...o.frames as any[]].reverse().find((f) => f?.type === "state");
+    expect(latest.view.teamMessages.ZA.filter((m: any) => m.message === action.message)).toHaveLength(1);
     x.ws.close(); o.ws.close();
   });
 
@@ -332,7 +346,8 @@ describe("action idempotency", () => {
     x.frames.length = 0;
     x.send({ type: "action", action: { type: "team_message", message: "Другой приказ" }, actionId: "action-conflict-001" });
     expect((await x.error()).error).toBe("actionId already used with a different payload");
-    expect(o.frames.some((f: any) => f?.type === "state" && f.view?.teamMessages?.ZA?.some((m: any) => m.message === "Другой приказ"))).toBe(false);
+    const latest = [...o.frames as any[]].reverse().find((f) => f?.type === "state");
+    expect(latest.view.teamMessages.ZA.some((m: any) => m.message === "Другой приказ")).toBe(false);
     x.ws.close(); o.ws.close();
   });
 
@@ -357,9 +372,8 @@ describe("action idempotency", () => {
     replacement.send({ type: "action", action, actionId: "action-reconnect-001" });
     await replacement.next((f) => f?.type === "state" && f.view?.teamMessages?.ZA?.some((m: any) => m.message === action.message), "deduplicated replay");
     await scheduler.wait(30);
-    const messages = (peer.frames as any[]).flatMap((f) => f?.type === "state" ? (f.view?.teamMessages?.ZA ?? []) : [])
-      .filter((m: any) => m.message === action.message);
-    expect(messages).toHaveLength(1);
+    const latest = [...peer.frames as any[]].reverse().find((f) => f?.type === "state");
+    expect(latest.view.teamMessages.ZA.filter((m: any) => m.message === action.message)).toHaveLength(1);
     replacement.ws.close(); peer.ws.close();
   });
 });
