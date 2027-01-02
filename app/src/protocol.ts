@@ -73,7 +73,7 @@ export function parseClientMessage(raw: string | ArrayBuffer): ParseResult {
         return { ok: false, error: "playerId required" };
       }
       const playerId = String(rawId).slice(0, MAX_PLAYER_ID);
-      if (!playerId) return { ok: false, error: "playerId required" };
+      if (!playerId.trim()) return { ok: false, error: "playerId required" };
       return { ok: true, msg: { type: "join", playerId } };
     }
     case "action": {
