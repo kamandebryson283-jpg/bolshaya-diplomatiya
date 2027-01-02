@@ -266,9 +266,8 @@ describe("untrusted input", () => {
     expect((await a.error()).error).toBe("playerId required");
     a.frames.length = 0;
     a.send({ type: "join", playerId: "   " });
-    // Whitespace is a real id per the previous engine's clamp; what must NOT
-    // happen is a crash — assert we still get a protocol frame back.
-    await a.next((f) => f?.type === "state" || f?.type === "error", "any protocol frame");
+    // Whitespace-only identities are ambiguous and must not reserve a seat.
+    expect((await a.error()).error).toBe("playerId required");
     a.ws.close();
   });
 
